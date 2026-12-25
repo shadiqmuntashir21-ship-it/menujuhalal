@@ -1,49 +1,358 @@
-const $=s=>document.querySelector(s), app=$('#app'), modal=$('#modal');
-const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const rup=x=>'Rp '+Number(x||0).toLocaleString('id-ID');
-const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Makassar'});
-const uid=()=>crypto.randomUUID();
-const seed=()=>({settings:{couple:'Menuju Halal',budget:null},events:[{id:'a1',name:'Akad Nikah',city:'Kota pertama',date:'',venue:'',zone:'Asia/Makassar'},{id:'a2',name:'Resepsi',city:'Kota pertama',date:'',venue:'',zone:'Asia/Makassar'},{id:'a3',name:'Maparola',city:'Kota kedua',date:'',venue:'',zone:'Asia/Makassar'}],budget:[],guests:[],tasks:[],agenda:[],vendors:[],rundown:[],documents:[],gifts:[],audit:[]});
-const nav=[['dashboard','◈','Dashboard','Ringkasan persiapan'],['events','◇','Acara','Tiga acara pernikahan'],['tasks','☑','Checklist','Tugas persiapan'],['budget','▤','Anggaran','Biaya & pembayaran'],['vendors','▧','Vendor','Kontak & kesepakatan'],['guests','♙','Undangan','Tamu & RSVP'],['agenda','◷','Agenda','Jadwal persiapan'],['rundown','≡','Rundown','Agenda hari H'],['gifts','♡','Seserahan','Mahar & hantaran'],['documents','□','Dokumen','Berkas penting'],['settings','⚙','Pengaturan','Profil & tim']];
-let data=seed(), user=null, members=[], version=0, page='dashboard', filter='all', query='', demo=false, authRegister=false, busy=false;
-const allowed={owner:['events','tasks','budget','vendors','guests','agenda','rundown','gifts','documents','settings'],partner:['tasks','budget','vendors','guests','agenda','rundown','gifts','documents'],coordinator:['tasks','agenda','rundown'],treasurer:['budget'],guest:['guests'],viewer:[]};
-const can=k=>demo||(allowed[user?.role]||[]).includes(k);
-const elEvent=id=>data.events.find(e=>e.id===id);
-const eventName=id=>id==='all'?'Bersama':elEvent(id)?.name||'Acara';
-const scoped=r=>filter==='all'||r.event===filter||(filter.startsWith('city:')&&elEvent(r.event)?.city===filter.slice(5));
-const rows=k=>(data[k]||[]).filter(scoped);
-const paid=r=>(r.payments||[]).reduce((n,p)=>n+(p.refund?-p.amount:p.amount),0);
-const base=r=>r.agreed??r.estimate??0;
-const progress=a=>a.length?Math.round(a.filter(x=>x.status==='Selesai').length/a.length*100):0;
-const statusPay=r=>paid(r)>base(r)?'Lebih bayar':paid(r)===0?'Belum bayar':paid(r)===base(r)?'Lunas':'DP';
-const dateLabel=x=>x?new Date(x+'T12:00:00').toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric'}):'Belum ditentukan';
-function toast(msg){const e=$('#toast');e.textContent=msg;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',4000)}
-async function api(body){const r=await fetch('/api/planner',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const x=await r.json();if(!r.ok)throw Error(x.error||'Permintaan gagal');return x}
-async function load(){const x=await api();data=x.data;version=x.version;user=x.user;members=x.members;render()}
-async function mutate(action,collection,row){if(busy)return;busy=true;try{if(demo){if(action==='settings')data.settings=row;else if(action==='delete')data[collection]=data[collection].filter(x=>x.id!==row.id);else data[collection]=data[collection].some(x=>x.id===row.id)?data[collection].map(x=>x.id===row.id?row:x):[...data[collection],row];localStorage.setItem('mh-demo',JSON.stringify(data));}else{const x=await api({action,collection,row,version});data=x.data;version=x.version}modal.close();render();toast('Perubahan tersimpan')}catch(e){toast(e.message)}finally{busy=false}}
-function auth(){app.innerHTML='<main class="auth card"><div class="brand">Menuju Halal <small>WEDDING PLANNER</small></div><h1>'+ (authRegister?'Mulai perjalanan':'Selamat datang')+'</h1><p>Kelola persiapan akad, resepsi, dan Maparola dalam satu ruang pernikahan.</p><form id="auth" class="modal-form"><label>Email<input type="email" name="email" required autocomplete="email"></label><label>Kata sandi<input type="password" name="password" minlength="10" required autocomplete="'+(authRegister?'new-password':'current-password')+'"></label>'+(authRegister?'<label>Kode undangan tim (opsional)<input name="invite"></label>':'')+'<button class="primary">'+(authRegister?'Buat akun':'Masuk')+'</button></form><div class="toolbar"><button class="secondary" id="switch">'+(authRegister?'Sudah punya akun? Masuk':'Belum punya akun? Daftar')+'</button><button class="secondary" id="demo">Coba demo lokal</button></div><p class="muted">Demo tersimpan di perangkat ini. Gunakan akun untuk penyimpanan bersama.</p></main>';$('#switch').onclick=()=>{authRegister=!authRegister;auth()};$('#demo').onclick=()=>{demo=true;user={role:'owner',email:'Demo lokal'};try{data=JSON.parse(localStorage.getItem('mh-demo'))||seed()}catch{data=seed()}render()};$('#auth').onsubmit=async e=>{e.preventDefault();try{await api({action:authRegister?'register':'login',...Object.fromEntries(new FormData(e.target))});await load()}catch(e){toast(e.message)}}}
-function render(){const current=nav.find(x=>x[0]===page);const cities=[...new Set(data.events.map(e=>e.city))];app.innerHTML='<div class="shell"><aside class="side"><div class="brand">Menuju Halal<small>WEDDING PLANNER</small></div><p>Setiap langkah menuju hari bahagia.</p><nav class="nav">'+nav.filter(n=>n[0]==='dashboard'||n[0]==='events'||can(n[0])||(user?.role==='viewer'&&['agenda','tasks','rundown'].includes(n[0]))).map(n=>'<button data-page="'+n[0]+'" class="'+(page===n[0]?'active':'')+'"><span>'+n[1]+'</span><span>'+n[2]+'<small>'+n[3]+'</small></span></button>').join('')+'</nav><div class="account">'+esc(user?.email)+'<br><button id="logout">Keluar</button></div></aside><main class="main"><header class="top"><div><div class="eyebrow">Ruang persiapan pernikahan</div><h1>'+current[2]+'</h1></div><div class="top-right"><button class="mobile-toggle" id="menu" aria-label="Buka menu">☰</button><select id="filter" aria-label="Filter acara"><option value="all">Semua acara</option>'+cities.map(c=>'<option value="city:'+esc(c)+'">'+esc(c)+'</option>').join('')+data.events.map(e=>'<option value="'+esc(e.id)+'">'+esc(e.name)+'</option>').join('')+'</select></div></header><div id="content">'+(page==='dashboard'?dashboard():page==='events'?eventsPage():page==='settings'?settingsPage():listPage())+'</div></main></div>';$('#filter').value=filter;$('#filter').onchange=e=>{filter=e.target.value;render()};$('#menu').onclick=()=>$('.side').classList.toggle('open');document.querySelectorAll('[data-page]').forEach(e=>e.onclick=()=>go(e.dataset.page));$('#logout').onclick=async()=>{if(!demo)await api({action:'logout'}).catch(()=>{});demo=false;user=null;data=seed();filter='all';page='dashboard';auth()};bind()}
-function go(p){page=p;query='';render()}
-function metric(label,v,sub){return '<div class="card metric"><div class="eyebrow">'+label+'</div><strong>'+v+'</strong><small>'+sub+'</small></div>'}
-function eventCards(){return data.events.filter(e=>filter==='all'||filter===e.id||filter==='city:'+e.city).map((e,i)=>{const t=data.tasks.filter(x=>x.event===e.id);return '<button class="card event" data-event="'+esc(e.id)+'"><span class="pill">'+esc(e.city)+'</span><h3>'+esc(e.name)+'</h3><div class="muted">'+dateLabel(e.date)+'</div><div class="line"><span>Persiapan</span><b>'+progress(t)+'%</b></div><div class="progress"><i style="width:'+progress(t)+'%"></i></div><div class="line"><span>'+data.guests.filter(x=>x.event===e.id).length+' undangan</span><span>'+rup(data.budget.filter(x=>x.event===e.id).reduce((n,r)=>n+paid(r),0))+'</span></div></button>'}).join('')}
-function dashboard(){const t=rows('tasks'),b=rows('budget'),g=rows('guests'),sum=b.reduce((n,r)=>n+paid(r),0),remaining=b.reduce((n,r)=>n+Math.max(0,base(r)-paid(r)),0),akad=data.events.find(e=>e.id==='a1'),days=akad?.date?Math.ceil((new Date(akad.date+'T00:00:00+08:00')-Date.now())/86400000):null,late=t.filter(x=>x.date&&x.date<today()&&x.status!=='Selesai'),rem=[...t.filter(x=>x.date&&x.status!=='Selesai').map(x=>({...x,kind:'Tugas'})),...b.filter(x=>x.date&&base(x)>paid(x)).map(x=>({...x,kind:'Pembayaran'}))].sort((a,b)=>a.date.localeCompare(b.date)).slice(0,6);return '<section class="hero"><div><div class="eyebrow">Perjalanan menuju halal</div><h2>'+esc(data.settings.couple)+'</h2><p>'+esc(akad?.date?dateLabel(akad.date):'Tanggal akad belum ditentukan')+' · '+data.events.length+' acara</p></div><div class="count"><strong>'+(days===null?'—':Math.max(0,days))+'</strong><small>HARI MENUJU AKAD</small></div></section><div class="status"><span class="pill '+(late.length?'red':'green')+'">'+(late.length?'Perhatian':'Persiapan')+'</span><div><strong>'+(late.length?late.length+' tugas melewati tenggat':'Mari siapkan hari bahagia')+'</strong><p>'+(late.length?'Tinjau checklist dan jadwal terdekat.':'Lengkapi informasi acara, anggaran, dan daftar tamu.')+'</p></div></div><div class="stats">'+metric('Checklist',progress(t)+'%',t.filter(x=>x.status==='Selesai').length+'/'+t.length+' selesai')+metric('Budget terpakai',rup(sum),data.settings.budget==null?'Batas belum ditetapkan':filter==='all'?'Sisa '+rup(data.settings.budget-sum):'Pembayaran dalam filter')+metric('Tamu RSVP',g.reduce((n,r)=>n+(r.attending||0),0),g.reduce((n,r)=>n+(r.quota||0),0)+' estimasi pax')+metric('Kewajiban',rup(remaining),'Sisa pembayaran')+'</div><div class="section-head"><h2>Tiga momen istimewa</h2><button class="secondary" data-page="events">Kelola acara</button></div><div class="events">'+eventCards()+'</div><div class="split"><div class="card"><h2>Progres utama</h2><p>Persiapan pernikahan saat ini.</p>'+[['Checklist',progress(t)],['Dokumen',progress(rows('documents'))],['Undangan terkirim',g.length?Math.round(g.filter(x=>x.sent==='Terkirim').length/g.length*100):0]].map(([l,p])=>'<div class="row"><span>'+l+'</span><b>'+p+'%</b></div><div class="progress"><i style="width:'+p+'%"></i></div>').join('')+'</div><div class="card"><h2>Pengingat terdekat</h2>'+ (rem.length?rem.map(r=>'<div class="row"><div><strong>'+esc(r.title)+'</strong><small>'+esc(r.kind)+' · '+dateLabel(r.date)+'</small></div><span class="pill">'+esc(eventName(r.event))+'</span></div>').join(''):'<div class="empty">Belum ada tenggat. Tambahkan tugas atau pembayaran.</div>')+'</div></div>'}
-function eventsPage(){return '<div class="section-head"><h2>Acara pernikahan</h2>'+(can('events')?'<button class="primary" data-add>+ Acara</button>':'')+'</div><div class="events">'+eventCards()+'</div><div class="card" style="margin-top:16px">'+data.events.map(e=>'<div class="row"><div><strong>'+esc(e.name)+'</strong><small>'+esc(e.city)+' · '+esc(e.venue||'Venue belum ditentukan')+' · '+dateLabel(e.date)+'</small></div>'+(can('events')?'<button class="secondary" data-edit="'+esc(e.id)+'">Ubah acara</button>':'')+'</div>').join('')+'</div>'}
-const configs={budget:{title:'Item anggaran',cols:['Item','Acara','Estimasi','Dibayar','Sisa','Status'],cells:r=>[r.title,eventName(r.event),rup(base(r)),rup(paid(r)),rup(Math.max(0,base(r)-paid(r))),statusPay(r)]},guests:{title:'Undangan',cols:['Nama','Acara','Kelompok','Kuota','RSVP','Hadir','Kirim'],cells:r=>[r.title,eventName(r.event),r.group,r.quota,r.status,r.attending,r.sent]},tasks:{title:'Tugas',cols:['Tugas','Acara','PIC','Tenggat','Status'],cells:r=>[r.title,eventName(r.event),r.pic,r.date,r.status]},agenda:{title:'Agenda',cols:['Agenda','Acara','Tanggal','Jam','Lokasi'],cells:r=>[r.title,eventName(r.event),r.date,r.time,r.location]},rundown:{title:'Rundown',cols:['Kegiatan','Acara','Jam','Durasi','PIC'],cells:r=>[r.title,eventName(r.event),r.time,r.duration+' menit',r.pic]},vendors:{title:'Vendor',cols:['Vendor','Acara','Kategori','Kontak','Status'],cells:r=>[r.title,eventName(r.event),r.category,r.phone,r.status]},gifts:{title:'Seserahan',cols:['Item','Acara','Jumlah','Status'],cells:r=>[r.title,eventName(r.event),r.quantity,r.status]},documents:{title:'Dokumen',cols:['Dokumen','Acara','Status','Catatan'],cells:r=>[r.title,eventName(r.event),r.status,r.notes]}};
-function listPage(){const c=configs[page],rs=rows(page).filter(r=>JSON.stringify(r).toLowerCase().includes(query.toLowerCase())).sort((a,b)=>page==='rundown'?String(a.time).localeCompare(String(b.time)):0);return (page==='budget'?'<div class="stats">'+metric('Proyeksi',rup(rs.reduce((n,r)=>n+base(r),0)),'Nilai kesepakatan')+metric('Terbayar',rup(rs.reduce((n,r)=>n+paid(r),0)),'Pembayaran bersih')+metric('Kewajiban',rup(rs.reduce((n,r)=>n+Math.max(0,base(r)-paid(r)),0)),'Belum dibayar')+metric('Batas anggaran',data.settings.budget==null?'—':rup(data.settings.budget),'Seluruh acara')+'</div>':'')+'<div class="toolbar"><input id="search" placeholder="Cari '+c.title.toLowerCase()+'" value="'+esc(query)+'"><button class="secondary" id="export">Ekspor CSV</button>'+(can(page)?'<button class="primary" data-add>+ '+c.title+'</button>':'')+'</div><div class="card tablewrap">'+(rs.length?'<table class="table"><thead><tr>'+c.cols.map(x=>'<th>'+x+'</th>').join('')+'<th>Aksi</th></tr></thead><tbody>'+rs.map(r=>'<tr>'+c.cells(r).map(v=>'<td>'+esc(v||v===0?v:'—')+'</td>').join('')+'<td>'+(can(page)?'<button class="secondary" data-edit="'+esc(r.id)+'">Ubah</button> ':'')+(page==='budget'&&can(page)?'<button class="secondary" data-pay="'+esc(r.id)+'">Bayar</button> ':'')+(page==='guests'&&r.phone?'<button class="secondary" data-wa="'+esc(r.id)+'">WA</button> ':'')+(page==='tasks'&&can(page)?'<button class="secondary" data-done="'+esc(r.id)+'">'+(r.status==='Selesai'?'Buka':'Selesai')+'</button> ':'')+(can(page)?'<button class="danger" data-del="'+esc(r.id)+'">Hapus</button>':'')+'</td></tr>').join('')+'</tbody></table>':'<div class="empty"><b>Belum ada '+c.title.toLowerCase()+'</b>Tambahkan data untuk memulai persiapan.</div>')+'</div>'}
-function settingsPage(){return '<div class="card"><h2>Profil pernikahan</h2><p>'+esc(data.settings.couple)+'</p><p>Batas anggaran: '+(data.settings.budget==null?'Belum ditetapkan':rup(data.settings.budget))+'</p><button class="primary" id="profile">Ubah profil</button></div><div class="card" style="margin-top:16px"><h2>Tim keluarga</h2><p>Undang anggota dengan hak akses sesuai peran dan acara.</p>'+(demo?'<p>Masuk dengan akun untuk mengelola tim.</p>':'<button class="primary" id="invite">+ Undang anggota</button>'+members.map(m=>'<div class="row"><div>'+esc(m.email)+'<small>'+esc(m.role)+' · '+esc(eventName(m.scope))+'</small></div>'+(m.role!=='owner'?'<button class="danger" data-revoke="'+esc(m.email)+'">Cabut akses</button>':'')+'</div>').join(''))+'</div>'}
-const field=(label,name,value='',type='text',extra='')=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></label>';
-const select=(label,name,value,options)=>'<label>'+label+'<select name="'+name+'">'+options.map(x=>{const [v,l]=Array.isArray(x)?x:[x,x];return '<option value="'+esc(v)+'" '+(v===value?'selected':'')+'>'+esc(l)+'</option>'}).join('')+'</select></label>';
-const eventSelect=(v,shared=true)=>select('Acara','event',v,[...(shared?[['all','Bersama']]:[]),...data.events.map(e=>[e.id,e.name])]);
-function form(title,body,callback){modal.innerHTML='<h2>'+title+'</h2><form class="modal-form">'+body+'<div class="modal-actions"><button class="secondary" type="button" id="cancel">Batal</button><button class="primary" type="submit">Simpan</button></div></form>';modal.showModal();$('#cancel').onclick=()=>modal.close();modal.querySelector('form').onsubmit=e=>{e.preventDefault();callback(Object.fromEntries(new FormData(e.target)))}}
-function edit(id){const k=page,r=(data[k]||[]).find(x=>x.id===id)||{id:uid(),event:filter==='all'||filter.startsWith('city:')?'all':filter},f=(l,n,t='text',extra='')=>field(l,n,r[n]??'',t,extra),s=(l,n,opts)=>select(l,n,r[n]||opts[0],opts);let body=k==='events'?f('Nama acara','name','text','required')+f('Kota','city','text','required')+f('Venue','venue')+f('Tanggal','date','date')+f('Jam','time','time')+s('Zona waktu','zone',['Asia/Makassar','Asia/Jakarta','Asia/Jayapura']):f(configs[k].title,'title','text','required')+eventSelect(r.event,k!=='guests'&&k!=='rundown');
-if(k==='budget')body+=s('Kategori','category',['Dekorasi','Konsumsi','Busana','Dokumentasi','Administrasi','Transportasi','Penginapan','Lainnya'])+f('Estimasi (Rp)','estimate','number','min="0" required')+f('Kesepakatan (Rp, opsional)','agreed','number','min="0"')+select('Vendor','vendor',r.vendor||'',[['','Belum dipilih'],...data.vendors.map(v=>[v.id,v.title])])+f('Jatuh tempo','date','date');
-if(k==='guests')body+=f('Nomor WhatsApp','phone','tel')+f('Kota','city')+s('Kelompok','group',['Keluarga','Teman','Rekan kerja','Kerabat','Lainnya'])+s('Pihak','side',['Laki-laki','Perempuan','Bersama'])+field('Kuota','quota',r.quota??1,'number','min="1" required')+s('RSVP','status',['Belum menjawab','Hadir','Tidak hadir'])+field('Jumlah hadir','attending',r.attending??0,'number','min="0" required')+s('Pengiriman','sent',['Belum dikirim','Terkirim']);
-if(k==='tasks')body+=f('Penanggung jawab','pic')+f('Tenggat','date','date')+s('Prioritas','priority',['Normal','Tinggi','Rendah'])+s('Status','status',['Belum mulai','Proses','Selesai']);
-if(k==='agenda')body+=f('Tanggal','date','date')+f('Jam mulai','time','time')+f('Jam selesai','end','time')+f('Lokasi','location');
-if(k==='rundown')body+=f('Jam mulai','time','time','required')+field('Durasi (menit)','duration',r.duration??15,'number','min="1" required')+f('Penanggung jawab','pic')+f('Lokasi','location');
-if(k==='vendors')body+=f('Kategori','category')+f('Kontak','phone')+f('Kota','city')+s('Status','status',['Penjajakan','Dipilih','Dibatalkan']);
-if(k==='gifts')body+=field('Jumlah','quantity',r.quantity??1,'number','min="1" required')+s('Status','status',['Belum mulai','Proses','Selesai']);
-if(k==='documents')body+=s('Status','status',['Belum mulai','Proses','Selesai'])+f('Referensi / tautan','link');
-body+=f('Catatan','notes');form(id?'Ubah data':'Tambah data',body,v=>{for(const n of ['estimate','agreed','quota','attending','duration','quantity'])if(n in v)v[n]=v[n]===''?null:Number(v[n]);if(k==='budget')v.payments=r.payments||[];if(k==='guests'&&v.attending>v.quota)return toast('Jumlah hadir melebihi kuota');if(k==='agenda'&&v.end&&v.time&&v.end<v.time)return toast('Jam selesai harus setelah mulai');mutate('upsert',k,{...r,...v})})}
-function bind(){document.querySelectorAll('[data-event]').forEach(e=>e.onclick=()=>{filter=e.dataset.event;go('dashboard')});document.querySelectorAll('[data-add]').forEach(e=>e.onclick=()=>edit());document.querySelectorAll('[data-edit]').forEach(e=>e.onclick=()=>edit(e.dataset.edit));document.querySelectorAll('[data-del]').forEach(e=>e.onclick=()=>{if(confirm('Hapus data ini?'))mutate('delete',page,{id:e.dataset.del})});document.querySelectorAll('[data-done]').forEach(e=>e.onclick=()=>{const r=data.tasks.find(x=>x.id===e.dataset.done);mutate('upsert','tasks',{...r,status:r.status==='Selesai'?'Belum mulai':'Selesai'})});document.querySelectorAll('[data-pay]').forEach(e=>e.onclick=()=>{const r=data.budget.find(x=>x.id===e.dataset.pay);form('Catat pembayaran',field('Nominal (Rp)','amount','','number','min="1" required')+field('Tanggal','date',today(),'date','required')+select('Jenis','kind','Bayar',['Bayar','Pengembalian'])+field('Metode / referensi','reference'),v=>{const amount=Number(v.amount),refund=v.kind==='Pengembalian';if(refund&&amount>paid(r))return toast('Pengembalian melebihi pembayaran');if((r.payments||[]).some(p=>p.date===v.date&&p.amount===amount&&!p.refund)&&!confirm('Pembayaran serupa sudah ada. Lanjut?'))return;mutate('upsert','budget',{...r,payments:[...(r.payments||[]),{id:uid(),amount,date:v.date,refund,reference:v.reference}]})})});document.querySelectorAll('[data-wa]').forEach(e=>e.onclick=()=>{const r=data.guests.find(x=>x.id===e.dataset.wa),ev=elEvent(r.event);let n=r.phone.replace(/\D/g,'');if(n.startsWith('0'))n='62'+n.slice(1);window.open('https://wa.me/'+n+'?text='+encodeURIComponent('Assalamu’alaikum '+r.title+', kami mengundang Anda pada acara '+eventName(r.event)+' '+dateLabel(ev?.date)+' di '+(ev?.venue||ev?.city||'lokasi acara')+'.'),'_blank','noopener')});if($('#search'))$('#search').oninput=e=>{query=e.target.value;const pos=e.target.selectionStart;render();$('#search').focus();$('#search').setSelectionRange(pos,pos)};if($('#export'))$('#export').onclick=()=>{const c=configs[page],quote=x=>'"'+String(x??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"';const csv=[c.cols,...rows(page).map(c.cells)].map(r=>r.map(quote).join(',')).join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv'}));a.download=page+'.csv';a.click();URL.revokeObjectURL(a.href)};if($('#profile'))$('#profile').onclick=()=>form('Profil pernikahan',field('Nama pasangan','couple',data.settings.couple)+field('Batas anggaran (Rp)','budget',data.settings.budget??'','number','min="0"'),v=>mutate('settings',null,{couple:v.couple,budget:v.budget===''?null:Number(v.budget)}));if($('#invite'))$('#invite').onclick=()=>form('Undang anggota',select('Peran','role','partner',[['partner','Pasangan'],['coordinator','Koordinator'],['treasurer','Bendahara'],['guest','Tim undangan'],['viewer','Pembaca']])+select('Akses acara','scope','all',[['all','Semua acara'],...data.events.map(e=>[e.id,e.name])]),async v=>{try{const x=await api({action:'invite',...v});modal.close();modal.innerHTML='<h2>Kode undangan</h2><p>Bagikan kode ini secara privat. Berlaku tujuh hari.</p><input readonly value="'+esc(x.code)+'"><div class="modal-actions"><button class="primary" id="closecode">Tutup</button></div>';modal.showModal();$('#closecode').onclick=()=>modal.close()}catch(e){toast(e.message)}});document.querySelectorAll('[data-revoke]').forEach(e=>e.onclick=async()=>{if(confirm('Cabut akses anggota ini?')){try{await api({action:'revoke',email:e.dataset.revoke});await load()}catch(e){toast(e.message)}}})}
-load().catch(()=>auth());
+import { $, $$, api, esc, openModal, toast } from './js/utils.js';
+import { renderOnboarding } from './js/onboarding.js';
+import { renderOverview } from './js/views-overview.js';
+import { renderFinance } from './js/views-finance.js';
+import { renderGuests } from './js/views-guests.js';
+import { renderVendors } from './js/views-vendors.js';
+import { renderDocuments, renderTasks, renderTimeline } from './js/views-execution.js';
+import { renderDowry, renderMoodboard, renderSettings } from './js/views-creative.js';
+
+const NAV_GROUPS = [
+  {
+    label: 'Utama',
+    items: [
+      { id: 'overview', icon: '◈', label: 'Overview' },
+      { id: 'finance', icon: '▤', label: 'Budget & Keuangan' },
+      { id: 'guests', icon: '♙', label: 'Guest List' },
+      { id: 'vendors', icon: '▧', label: 'Vendor' },
+    ],
+  },
+  {
+    label: 'Eksekusi',
+    items: [
+      { id: 'tasks', icon: '☑', label: 'Checklist' },
+      { id: 'timeline', icon: '◷', label: 'Calendar & Timeline' },
+      { id: 'documents', icon: '□', label: 'Dokumen' },
+    ],
+  },
+  {
+    label: 'Konsep & Tim',
+    items: [
+      { id: 'dowry', icon: '♡', label: 'Mahar & Seserahan' },
+      { id: 'moodboard', icon: '✿', label: 'Moodboard' },
+      { id: 'settings', icon: '⚙', label: 'Pengaturan' },
+    ],
+  },
+];
+
+const ALL_NAV = NAV_GROUPS.flatMap((g) => g.items);
+
+let state = {
+  snap: null,
+  dbKind: '',
+  projectId: localStorage.getItem('mh_project_id') || '',
+  page: 'overview',
+  filter: 'all',
+  authMode: 'login',
+  inviteFromUrl: new URLSearchParams(window.location.search).get('invite') || '',
+};
+
+if (state.inviteFromUrl) state.authMode = 'register';
+
+function renderAuth(errorMsg = '') {
+  const app = $('#app');
+  const isReg = state.authMode === 'register';
+  app.innerHTML = `
+    <div class="auth-screen">
+      <aside class="auth-visual">
+        <div class="brand">
+          <span class="brand-title" style="color:#FFFFFF">Menuju Halal</span>
+          <span class="brand-sub" style="color:#EBD2B0">Wedding Management System</span>
+        </div>
+        <div>
+          <h1>Merencanakan hari bahagia, menata perjalanan bersama.</h1>
+          <p>Satu ruang kendali elegan untuk seluruh rangkaian pernikahan lintas kota — dari anggaran, arus kas, tamu per acara, vendor, mahar, hingga rundown Hari H.</p>
+          <div class="auth-points" style="margin-top:24px">
+            <span>✦ Multi-Kota &amp; Multi-Acara terstruktur dengan Kebutuhan Bersama</span>
+            <span>✦ Integrasi otomatis Vendor, Mahar, Anggaran &amp; Pembayaran</span>
+            <span>✦ Database tamu unik tanpa duplikasi lintas acara</span>
+            <span>✦ Kolaborasi aman bersama pasangan, keluarga, dan WO</span>
+          </div>
+        </div>
+        <small style="opacity:0.75">Relational Cloud Database Terenkripsi · Mobile-First</small>
+      </aside>
+      <main class="auth-form-side">
+        <div class="auth-card">
+          <div class="brand" style="margin-bottom:18px">
+            <span class="brand-title" style="font-size:26px">Menuju Halal</span>
+            <span class="brand-sub">Ruang Pasangan</span>
+          </div>
+          <h2>${isReg ? 'Buat Akun Pasangan' : 'Selamat Datang Kembali'}</h2>
+          <p class="card-sub" style="margin-bottom:18px">${isReg ? (state.inviteFromUrl ? 'Anda diundang untuk berkolaborasi dalam proyek pernikahan bersama.' : 'Mulai rencanakan seluruh tahapan pernikahan Anda dalam satu tempat.') : 'Masuk untuk melanjutkan persiapan pernikahan Anda.'}</p>
+          ${errorMsg ? `<div class="alert alert-danger" style="margin-bottom:14px">${esc(errorMsg)}</div>` : ''}
+          <form id="auth-form" class="form-grid">
+            ${isReg ? `<label class="field">Nama Lengkap<input name="name" required placeholder="Mis. Aisyah / Shadiq" autocomplete="name"></label>` : ''}
+            <label class="field">Email<input name="email" type="email" required placeholder="nama@email.com" autocomplete="email"></label>
+            <label class="field">Kata Sandi<input name="password" type="password" minlength="8" required placeholder="Minimal 8 karakter" autocomplete="${isReg ? 'new-password' : 'current-password'}"></label>
+            ${isReg ? `<label class="field">Kode Undangan Pasangan / Tim (opsional)<input name="inviteCode" value="${esc(state.inviteFromUrl)}" placeholder="Kosongkan jika membuat proyek baru"></label>` : ''}
+            <button type="submit" class="btn btn-primary" style="width:100%;margin-top:4px">${isReg ? 'Daftar &amp; Masuk' : 'Masuk'}</button>
+          </form>
+          <div style="text-align:center;margin-top:16px">
+            <button type="button" class="btn btn-ghost btn-sm" id="toggle-auth">
+              ${isReg ? 'Sudah punya akun? Masuk di sini' : 'Belum punya akun? Buat ruang pernikahan'}
+            </button>
+          </div>
+        </div>
+      </main>
+    </div>
+  `;
+
+  $('#toggle-auth', app).onclick = () => {
+    state.authMode = isReg ? 'login' : 'register';
+    renderAuth();
+  };
+  $('#auth-form', app).onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const btn = e.target.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      const res = await api({
+        action: isReg ? 'register' : 'login',
+        name: fd.get('name') || '',
+        email: fd.get('email'),
+        password: fd.get('password'),
+        inviteCode: fd.get('inviteCode') || '',
+      });
+      state.snap = res.snapshot;
+      state.dbKind = res.dbKind || '';
+      state.projectId = res.snapshot.project.id;
+      localStorage.setItem('mh_project_id', state.projectId);
+      if (state.inviteFromUrl) {
+        window.history.replaceState({}, '', '/');
+        state.inviteFromUrl = '';
+      }
+      renderApp();
+    } catch (err) {
+      renderAuth(err.message);
+    }
+  };
+}
+
+async function rawMutate(payload) {
+  const res = await api({ ...payload, projectId: state.projectId });
+  if (res.snapshot) {
+    state.snap = res.snapshot;
+    if (res.dbKind) state.dbKind = res.dbKind;
+  }
+  return res;
+}
+
+async function mutate(payload, successMsg = 'Perubahan tersimpan') {
+  const res = await rawMutate(payload);
+  renderApp();
+  if (successMsg) toast(successMsg);
+  return res;
+}
+
+function openNotifications() {
+  const reminders = state.snap?.reminders || [];
+  openModal(`Pengingat Pintar (${reminders.length})`, reminders.length ? `
+    <div class="list-stack">
+      ${reminders.map((r) => `
+        <div class="list-row" style="align-items:flex-start">
+          <div class="list-row-main">
+            <span class="pill ${r.severity === 'urgent' ? 'pill-danger' : r.severity === 'warning' ? 'pill-warn' : 'pill-sage'}" style="margin-bottom:4px">${esc(r.category)}</span>
+            <strong>${esc(r.title)}</strong>
+            <small>${esc(r.message)}</small>
+          </div>
+          <div class="list-row-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-nav-rem="${esc(r.targetPage)}">Buka</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-dismiss-rem="${esc(r.key)}">✕</button>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  ` : `<div class="empty-state" style="padding:18px"><h3>Tidak ada pengingat aktif</h3><p>Semua jadwal, tagihan, dan checklist penting sedang terkendali.</p></div>`, null, {
+    onOpen: (modal) => {
+      $$('[data-nav-rem]', modal).forEach((b) => {
+        b.onclick = () => { modal.close(); state.page = b.dataset.navRem; renderApp(); };
+      });
+      $$('[data-dismiss-rem]', modal).forEach((b) => {
+        b.onclick = async () => {
+          await mutate({ action: 'dismissReminder', reminderKey: b.dataset.dismissRem }, 'Pengingat disembunyikan');
+          openNotifications();
+        };
+      });
+    },
+  });
+}
+
+function openMobileMenuSheet() {
+  const sheet = $('#sheet');
+  sheet.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h3 style="font-size:24px">Menu Menuju Halal</h3>
+      <button type="button" class="icon-btn" id="sheet-close">✕</button>
+    </div>
+    <div class="sheet-grid">
+      ${ALL_NAV.map((n) => `
+        <button type="button" class="sheet-tile" data-sheet-nav="${n.id}" style="${state.page === n.id ? 'border-color:var(--sage);background:var(--sage-soft)' : ''}">
+          <span>${n.icon}</span>
+          <span>${esc(n.label)}</span>
+        </button>
+      `).join('')}
+    </div>
+    <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+      <div><strong style="font-size:13px">${esc(state.snap.user.name)}</strong><small style="display:block;color:var(--muted)">${esc(state.snap.member.role)}</small></div>
+      <button type="button" class="btn btn-danger btn-sm" id="sheet-logout">Keluar</button>
+    </div>
+  `;
+  sheet.showModal();
+  $('#sheet-close', sheet).onclick = () => sheet.close();
+  $$('[data-sheet-nav]', sheet).forEach((b) => {
+    b.onclick = () => { sheet.close(); state.page = b.dataset.sheetNav; renderApp(); };
+  });
+  $('#sheet-logout', sheet).onclick = async () => {
+    sheet.close();
+    await api({ action: 'logout' }).catch(() => {});
+    state.snap = null;
+    localStorage.removeItem('mh_project_id');
+    renderAuth();
+  };
+}
+
+function renderApp() {
+  const app = $('#app');
+  const snap = state.snap;
+  if (!snap) return renderAuth();
+
+  // Interactive onboarding gate for brand-new unconfigured projects
+  if (!snap.project.onboarded && snap.cities.length === 0 && snap.member.role === 'owner') {
+    return renderOnboarding(app, snap, async (draft) => {
+      await mutate({ action: 'completeOnboarding', ...draft }, 'Proyek pernikahan siap digunakan ✨');
+      window.scrollTo(0, 0);
+    });
+  }
+
+  const currentNav = ALL_NAV.find((n) => n.id === state.page) || ALL_NAV[0];
+  const remCount = (snap.reminders || []).length;
+  const overdueTasks = snap.metrics?.tasksOverdue || 0;
+
+  app.innerHTML = `
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-title">Menuju Halal</span>
+          <span class="brand-sub">Wedding Planner</span>
+        </div>
+        <p class="sidebar-tagline">${esc(snap.project.title || 'Menuju Halal')}</p>
+
+        ${NAV_GROUPS.map((g) => `
+          <div class="nav-group">
+            <div class="nav-group-label">${g.label}</div>
+            ${g.items.map((n) => `
+              <button class="nav-btn ${state.page === n.id ? 'active' : ''}" data-nav="${n.id}">
+                <span class="nav-icon">${n.icon}</span>
+                <span>${esc(n.label)}</span>
+                ${n.id === 'tasks' && overdueTasks > 0 ? `<span class="nav-badge">${overdueTasks}</span>` : ''}
+              </button>
+            `).join('')}
+          </div>
+        `).join('')}
+
+        <div class="sidebar-footer">
+          <div class="account-chip">
+            <div class="account-chip-info">
+              <strong>${esc(snap.user.name)}</strong>
+              <small>${esc(snap.member.role)}</small>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="btn-logout" title="Keluar">Keluar</button>
+          </div>
+        </div>
+      </aside>
+
+      <div class="main-area">
+        <header class="topbar">
+          <div class="topbar-left">
+            <span class="topbar-eyebrow">${esc(snap.project.title)}</span>
+            <h1 class="topbar-title">${esc(currentNav.label)}</h1>
+          </div>
+          <div class="topbar-right">
+            <select id="context-filter" class="context-select" aria-label="Pilih Konteks Kota atau Acara">
+              <option value="all" ${state.filter === 'all' ? 'selected' : ''}>Seluruh Rangkaian</option>
+              <option value="shared" ${state.filter === 'shared' ? 'selected' : ''}>Kebutuhan Bersama</option>
+              ${snap.cities.map((c) => `<option value="city:${esc(c.id)}" ${state.filter === `city:${c.id}` ? 'selected' : ''}>Kota: ${esc(c.name)}</option>`).join('')}
+              ${snap.events.map((e) => `<option value="event:${esc(e.id)}" ${state.filter === `event:${e.id}` ? 'selected' : ''}>Acara: ${esc(e.name)}</option>`).join('')}
+            </select>
+            <button class="icon-btn" id="btn-notifs" aria-label="Pengingat">
+              🔔${remCount > 0 ? `<span class="dot-badge">${remCount > 9 ? '9+' : remCount}</span>` : ''}
+            </button>
+          </div>
+        </header>
+
+        <main id="page-root" class="page-content"></main>
+      </div>
+    </div>
+
+    <nav class="bottom-nav" aria-label="Navigasi utama mobile">
+      <button class="${state.page === 'overview' ? 'active' : ''}" data-nav="overview"><span class="b-icon">◈</span><span>Overview</span></button>
+      <button class="${state.page === 'finance' ? 'active' : ''}" data-nav="finance"><span class="b-icon">▤</span><span>Keuangan</span></button>
+      <button class="${state.page === 'guests' ? 'active' : ''}" data-nav="guests"><span class="b-icon">♙</span><span>Tamu</span></button>
+      <button class="${state.page === 'tasks' ? 'active' : ''}" data-nav="tasks"><span class="b-icon">☑</span><span>Checklist</span></button>
+      <button id="btn-more-menu" class="${!['overview', 'finance', 'guests', 'tasks'].includes(state.page) ? 'active' : ''}"><span class="b-icon">☰</span><span>Menu</span></button>
+    </nav>
+  `;
+
+  $$('[data-nav]', app).forEach((b) => {
+    b.onclick = () => { state.page = b.dataset.nav; renderApp(); window.scrollTo(0, 0); };
+  });
+  $('#btn-more-menu', app).onclick = openMobileMenuSheet;
+  $('#btn-notifs', app).onclick = openNotifications;
+  $('#btn-logout', app).onclick = async () => {
+    await api({ action: 'logout' }).catch(() => {});
+    state.snap = null;
+    localStorage.removeItem('mh_project_id');
+    renderAuth();
+  };
+  $('#context-filter', app).onchange = (e) => {
+    state.filter = e.target.value;
+    renderApp();
+  };
+
+  const root = $('#page-root', app);
+  const ctx = {
+    snap,
+    dbKind: state.dbKind,
+    filter: state.filter,
+    setFilter: (f) => { state.filter = f; renderApp(); },
+    navigate: (p) => { state.page = p; renderApp(); window.scrollTo(0, 0); },
+    mutate,
+    rawMutate,
+  };
+
+  if (state.page === 'overview') renderOverview(root, ctx);
+  else if (state.page === 'finance') renderFinance(root, ctx);
+  else if (state.page === 'guests') renderGuests(root, ctx);
+  else if (state.page === 'vendors') renderVendors(root, ctx);
+  else if (state.page === 'tasks') renderTasks(root, ctx);
+  else if (state.page === 'timeline') renderTimeline(root, ctx);
+  else if (state.page === 'documents') renderDocuments(root, ctx);
+  else if (state.page === 'dowry') renderDowry(root, ctx);
+  else if (state.page === 'moodboard') renderMoodboard(root, ctx);
+  else if (state.page === 'settings') renderSettings(root, ctx);
+  else renderOverview(root, ctx);
+}
+
+async function boot() {
+  try {
+    const query = state.projectId ? `projectId=${encodeURIComponent(state.projectId)}` : '';
+    const res = await api(null, query);
+    state.snap = res.snapshot;
+    state.dbKind = res.dbKind || '';
+    state.projectId = res.snapshot.project.id;
+    renderApp();
+  } catch (err) {
+    if (err.status === 503) {
+      renderAuth(err.message);
+    } else if (err.status === 403 && state.projectId) {
+      localStorage.removeItem('mh_project_id');
+      state.projectId = '';
+      boot();
+    } else {
+      renderAuth();
+    }
+  }
+}
+
+boot();

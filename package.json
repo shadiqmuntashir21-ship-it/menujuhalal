@@ -1,1 +1,17 @@
-{"name":"menujuhalal","version":"1.0.0","private":true,"type":"module","scripts":{"test":"node --test","dev":"node dev.mjs"},"dependencies":{"@neondatabase/serverless":"^1.2.2"}}
+{
+  "name": "menujuhalal",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "node dev.mjs",
+    "test": "node --test test/*.test.mjs",
+    "db:migrate": "node scripts/migrate-d1.mjs"
+  },
+  "dependencies": {
+    "@vercel/blob": "^3.0.1"
+  }
+}
