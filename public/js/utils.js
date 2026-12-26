@@ -43,6 +43,14 @@ export function daysUntil(dateStr) {
   return Math.round((target - today) / 86400000);
 }
 
+export function normalizeHref(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^(javascript|vbscript|data:text\/)/i.test(s)) return '';
+  if (/^(https?:\/\/|\/)/i.test(s)) return s;
+  return `https://${s}`;
+}
+
 export function toast(msg, isError = false) {
   const el = $('#toast');
   if (!el) return;
@@ -50,7 +58,7 @@ export function toast(msg, isError = false) {
   el.style.background = isError ? '#8D2F3F' : '#2A2321';
   el.style.display = 'block';
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.style.display = 'none'; }, 3800);
+  toast._t = setTimeout(() => { el.style.display = 'none'; }, 3200);
 }
 
 export async function api(body = null, query = '') {
@@ -74,7 +82,7 @@ export async function api(body = null, query = '') {
   return data;
 }
 
-export function openModal(title, bodyHtml, onSubmit, { submitLabel = 'Simpan', width = 580, onOpen = null } = {}) {
+export function openModal(title, bodyHtml, onSubmit, { submitLabel = 'Simpan', width = 480, onOpen = null } = {}) {
   const modal = $('#modal');
   modal.style.width = `min(${width}px, calc(100vw - 24px))`;
   modal.innerHTML = `
@@ -124,99 +132,29 @@ export function downloadCsv(filename, headers, rows) {
   URL.revokeObjectURL(a.href);
 }
 
-export function parseCsvText(text) {
-  const lines = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').filter((l) => l.trim());
-  if (!lines.length) return { headers: [], rows: [] };
-  const splitLine = (line) => {
-    const out = [];
-    let cur = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i += 1) {
-      const ch = line[i];
-      if (ch === '"' && line[i + 1] === '"') {
-        cur += '"';
-        i += 1;
-      } else if (ch === '"') {
-        inQuotes = !inQuotes;
-      } else if (ch === ',' && !inQuotes) {
-        out.push(cur.trim());
-        cur = '';
-      } else {
-        cur += ch;
-      }
-    }
-    out.push(cur.trim());
-    return out;
-  };
-  const headers = splitLine(lines[0]).map((h) => h.replace(/^\uFEFF/, '').trim());
-  const rows = lines.slice(1).map((line) => {
-    const cols = splitLine(line);
-    const obj = {};
-    headers.forEach((h, idx) => { obj[h.toLowerCase()] = cols[idx] ?? ''; });
-    return obj;
-  });
-  return { headers, rows };
+// Agenda-only helpers (no city-based grouping or filtering)
+export function agendaLocationLabel(ev, citiesById) {
+  if (!ev) return '';
+  const venue = String(ev.venue_name || '').trim();
+  const rawCity = String(citiesById?.get(ev.city_id)?.name || '').trim();
+  const isGenericCity = !rawCity || /^(utama|kota pihak perempuan|kota pihak laki-laki|kota pertama|kota kedua)$/i.test(rawCity);
+  if (venue && !isGenericCity && !venue.toLowerCase().includes(rawCity.toLowerCase())) {
+    return `${venue}, ${rawCity}`;
+  }
+  if (venue) return venue;
+  if (!isGenericCity) return rawCity;
+  return '';
 }
 
-export async function compressImageFile(file, maxWidth = 720, quality = 0.72) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Gagal membaca file gambar'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Format gambar tidak didukung'));
-      img.onload = () => {
-        const scale = Math.min(1, maxWidth / img.width);
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', quality);
-        if (dataUrl.length > 280000) {
-          resolve(canvas.toDataURL('image/jpeg', 0.5));
-        } else {
-          resolve(dataUrl);
-        }
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  });
+export function matchesAgenda(row, filter) {
+  if (!filter || filter === 'all') return true;
+  return row.event_id === filter;
 }
 
 export function scopeLabel(snap, filter) {
-  if (!filter || filter === 'all') return 'Seluruh Rangkaian';
-  if (filter === 'shared') return 'Kebutuhan Bersama';
-  if (filter.startsWith('city:')) {
-    const id = filter.slice(5);
-    const c = snap.cities.find((x) => x.id === id);
-    return c ? `Kota: ${c.name}` : 'Kota';
-  }
-  if (filter.startsWith('event:')) {
-    const id = filter.slice(6);
-    const ev = snap.events.find((x) => x.id === id);
-    return ev ? `Acara: ${ev.name}` : 'Acara';
-  }
-  return 'Seluruh Rangkaian';
-}
-
-export function matchesContext(row, filter, eventsById) {
-  if (!filter || filter === 'all') return true;
-  if (filter === 'shared') return !row.city_id && !row.event_id;
-  if (filter.startsWith('city:')) {
-    const cityId = filter.slice(5);
-    if (row.city_id === cityId) return true;
-    if (row.event_id) {
-      const ev = eventsById.get(row.event_id);
-      return ev ? ev.city_id === cityId : false;
-    }
-    return false;
-  }
-  if (filter.startsWith('event:')) {
-    return row.event_id === filter.slice(6);
-  }
-  return true;
+  if (!filter || filter === 'all') return 'Semua Agenda';
+  const ev = (snap?.events || []).find((x) => x.id === filter);
+  return ev ? ev.name : 'Semua Agenda';
 }
 
 export function itemFinancials(item, paidByItem) {
@@ -235,7 +173,7 @@ export function itemFinancials(item, paidByItem) {
     status = 'Lunas';
     pillClass = 'pill-sage';
   } else if (paid > 0) {
-    status = 'DP / Cicilan';
+    status = 'Sebagian';
     pillClass = 'pill-gold';
   }
   return { est, agreed, commitment, paid, remaining, status, pillClass };

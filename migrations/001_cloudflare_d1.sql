@@ -185,6 +185,7 @@ CREATE TABLE IF NOT EXISTS dowry_items (
   title TEXT NOT NULL,
   quantity INTEGER NOT NULL DEFAULT 1,
   photo_url TEXT DEFAULT '',
+  shop_url TEXT DEFAULT '',
   estimated_price INTEGER NOT NULL DEFAULT 0,
   actual_price INTEGER,
   purchase_status TEXT NOT NULL DEFAULT 'Belum dibeli',

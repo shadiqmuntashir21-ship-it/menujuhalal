@@ -458,4 +458,142 @@ test('Menuju Halal — 15 mandatory scenarios end-to-end', async (t) => {
       }
     }
   });
+
+  // Scenario 17: Simplified UX flows & non-destructive partial updates
+  await t.test('17. Simplified agendas onboarding, 3-field Seserahan, 3-field Undangan, direct budget & non-destructive edits', async () => {
+    const sReg = await callApi({
+      method: 'POST',
+      body: { action: 'register', name: 'Sadik', email: 'sadik-simple@test.id', password: 'password1234' },
+    });
+    assert.equal(sReg.status, 200);
+    const sCookie = sReg.cookie;
+    const sProj = sReg.data.snapshot.project.id;
+
+    // Flat 3-agenda onboarding (no cities required)
+    const sOb = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: {
+        action: 'completeOnboarding',
+        projectId: sProj,
+        brideName: 'Aisyah',
+        groomName: 'Sadik',
+        weddingDate: '2027-08-15',
+        agendas: [
+          { name: 'Akad Nikah', location: 'Masjid Agung, Bandung' },
+          { name: 'Resepsi', location: 'Gedung Sate, Bandung' },
+          { name: 'Maparola', location: 'Makassar' },
+        ],
+      },
+    });
+    assert.equal(sOb.status, 200);
+    assert.equal(sOb.data.snapshot.events.length, 3);
+    const akadEvId = sOb.data.snapshot.events[0].id;
+    const resepsiEvId = sOb.data.snapshot.events[1].id;
+
+    // City-less upsertEvent & clean deleteEvent
+    const newEv = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: { action: 'upsertEvent', projectId: sProj, name: 'Pengajian', location: 'Rumah Keluarga' },
+    });
+    assert.equal(newEv.status, 200);
+    assert.equal(newEv.data.snapshot.events.length, 4);
+    const delEv = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: { action: 'deleteEvent', projectId: sProj, id: newEv.data.id },
+    });
+    assert.equal(delEv.status, 200);
+    assert.equal(delEv.data.snapshot.events.length, 3);
+
+    // 3-field Seserahan with auto-normalized Shopee link & auto-accumulation
+    const dw1 = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: { action: 'upsertDowryItem', projectId: sProj, title: 'Tas Pesta', shopUrl: 'shopee.co.id/tas-pesta', price: 750000, itemKind: 'seserahan' },
+    });
+    assert.equal(dw1.status, 200);
+    assert.equal(dw1.data.snapshot.dowryItems[0].shop_url, 'https://shopee.co.id/tas-pesta');
+
+    const dw2 = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: { action: 'upsertDowryItem', projectId: sProj, title: 'Perlengkapan Ibadah', shopUrl: '', price: 500000, itemKind: 'seserahan' },
+    });
+    assert.equal(dw2.status, 200);
+    const dowrySum = dw2.data.snapshot.dowryItems.reduce((n, d) => n + Number(d.actual_price ?? d.estimated_price ?? 0), 0);
+    assert.equal(dowrySum, 1250000);
+
+    // Toggle purchase status in 1 click without wiping shop_url or price
+    const tog = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: { action: 'toggleDowryStatus', projectId: sProj, id: dw1.data.id },
+    });
+    assert.equal(tog.status, 200);
+    const toggledItem = tog.data.snapshot.dowryItems.find((d) => d.id === dw1.data.id);
+    assert.equal(toggledItem.purchase_status, 'Sudah dibeli');
+    assert.equal(toggledItem.shop_url, 'https://shopee.co.id/tas-pesta');
+
+    // 3-field Undangan with optional empty phone + simple eventIds
+    const sg = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: { action: 'upsertGuest', projectId: sProj, name: 'Keluarga Budi', address: 'Jl. Merdeka 10', phone: '', eventIds: [akadEvId, resepsiEvId] },
+    });
+    assert.equal(sg.status, 200);
+    assert.equal(sg.data.snapshot.guests.length, 1);
+    assert.equal(sg.data.snapshot.guests[0].phone, '');
+    assert.equal(sg.data.snapshot.guests[0].default_pax, 1);
+    assert.equal(sg.data.snapshot.eventInvitations.length, 2);
+
+    // Update guest phone only — preserves address & existing event invitations
+    const sg2 = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: { action: 'upsertGuest', projectId: sProj, id: sg.data.id, name: 'Keluarga Budi', phone: '08123456789' },
+    });
+    assert.equal(sg2.status, 200);
+    assert.equal(sg2.data.snapshot.guests[0].address, 'Jl. Merdeka 10');
+    assert.equal(sg2.data.snapshot.eventInvitations.length, 2);
+
+    // Direct budget item amount & paidAmount + clean deletion
+    const bi = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: { action: 'upsertBudgetItem', projectId: sProj, title: 'Catering Akad', amount: 15000000, paidAmount: 5000000, eventId: akadEvId },
+    });
+    assert.equal(bi.status, 200);
+    const biPaid = bi.data.snapshot.payments.filter((p) => p.budget_item_id === bi.data.id).reduce((n, p) => n + p.amount, 0);
+    assert.equal(biPaid, 5000000);
+
+    // Lunasi via direct paidAmount update
+    const biFull = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: { action: 'upsertBudgetItem', projectId: sProj, id: bi.data.id, title: 'Catering Akad', paidAmount: 15000000 },
+    });
+    assert.equal(biFull.status, 200);
+    const biPaidFull = biFull.data.snapshot.payments.filter((p) => p.budget_item_id === bi.data.id).reduce((n, p) => n + p.amount, 0);
+    assert.equal(biPaidFull, 15000000);
+
+    // Clean delete even with payment history
+    const biDel = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: { action: 'deleteBudgetItem', projectId: sProj, id: bi.data.id },
+    });
+    assert.equal(biDel.status, 200);
+    assert.ok(!biDel.data.snapshot.budgetItems.some((b) => b.id === bi.data.id));
+
+    // Simple 10-item checklist template
+    const st = await callApi({
+      method: 'POST',
+      cookie: sCookie,
+      body: { action: 'seedTaskTemplates', projectId: sProj, simple: true },
+    });
+    assert.equal(st.status, 200);
+    assert.equal(st.data.snapshot.tasks.length, 10);
+  });
 });
